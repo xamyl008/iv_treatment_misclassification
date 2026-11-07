@@ -1,5 +1,5 @@
 # ---- Fixed parameters ----
-pi0 <- 0.75; pi1 <- 0.80; Delta <- pi1 + pi0 - 1
+pi0 <- 0.85; pi1 <- 0.90; Delta <- pi1 + pi0 - 1
 #strength
 #p1 <- 0.95; p0 <- 0.15 # strong
 p1 <- 0.70; p0 <- 0.35 # medium
