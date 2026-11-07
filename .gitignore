@@ -3,3 +3,9 @@
 .RData
 .Ruserdata
 .positai
+
+# macOS files
+.DS_Store
+
+# Data folder
+Data/
