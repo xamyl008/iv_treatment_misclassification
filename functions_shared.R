@@ -1,34 +1,54 @@
 library(dplyr)
 library(tidyr)
 library(ggplot2)
-library(Rearrangement)   # provides rearrange(); quantreg does not
+library(quantreg)
 
-round_tbl <- function(df, digits = 4) {
-  df %>% mutate(across(where(is.numeric), ~ round(.x, digits)))
-}
-
-# ---- Constants ----
+# =====================================================
+# CONSTANTS & COLORS
+# =====================================================
 EST_NAMES <- c("naive1", "mix1", "naive0", "mix0")
 ALL_NAMES <- c(EST_NAMES, paste0(EST_NAMES, "_rr"))
 COL_METHOD <- c(naive = "purple", mixture = "deeppink")
-# Method colour; darker tone = rearranged + truncated
-FILL_MV <- c("naive.raw"          = "purple",
-             "naive.rearranged"   = "purple4",
+
+FILL_MV <- c("naive.raw"          = "purple4",
+             "naive.rearranged"   = "mediumpurple3",
              "mixture.raw"        = "deeppink",
-             "mixture.rearranged" = "deeppink4")
+             "mixture.rearranged" = "plum1")
 FILL_MV_LABELS <- c("naive.raw"          = "Naive (raw)",
                     "naive.rearranged"   = "Naive (rearranged + truncated)",
                     "mixture.raw"        = "Mixture (raw)",
                     "mixture.rearranged" = "Mixture (rearranged + truncated)")
-
 theme_set(theme_bw(base_size = 12) +
             theme(panel.grid.minor = element_blank(),
                   strip.background = element_rect(fill = "grey95"),
                   legend.position = "bottom"))
 
+
 # =====================================================
-# Rearrangement + truncation (Chernozhukov et al. 2010)
+# FUNCTIONS
 # =====================================================
+#' Round Numeric Columns in a Data Frame
+#'
+#' @param df A data frame.
+#' @param digits Number of decimal places to round to (default: 4).
+#'
+#' @return A data frame with all numeric columns rounded to the
+#'   specified number of decimal places.
+round_tbl <- function(df, digits = 4) {
+  df %>%
+    mutate(across(where(is.numeric), ~ round(.x, digits)))
+}
+
+#' Rearrange and Truncate an Estimated CDF
+#'
+#' @param x A numeric vector of evaluation points.
+#' @param y A numeric vector of estimated CDF values evaluated at the
+#'   points in `x`.
+#'   
+#' @autor Chernozhukov et al. 2010
+#'
+#' @return A numeric vector containing the rearranged CDF values,
+#'   truncated to the interval [0, 1].
 rearrange_n_truncate <- function(x, y) {
   cdf_step <- stepfun(x[-length(x)], y)
   out <- as.numeric(rearrange(cdf_step)(x))
@@ -38,6 +58,19 @@ rearrange_n_truncate <- function(x, y) {
 # =====================================================
 # Misclassification parameters
 # =====================================================
+#' Calculate Sensitivity and Specificity from η*, π_1, π_0
+#'
+#' @param eta_star The observed probability of a positive classification, 
+#' i.e., η* = P(D*= 1)
+#' @param pi0 Probability of a true negative classification, 
+#' i.e., π_0 = P(D = 0| D* = 0)
+#' @param pi1 Probability of a true positive classification, 
+#' i.e., π_1 = P(D = 1| D* = 1)
+#' @param check Logical. If TRUE (default), checks that `eta_star` is
+#'   between 0 and 1 and that sensitivity and specificity do not exceed 1.
+#'
+#' @return A named numeric vector containing the sensitivity (`se`)
+#'   and specificity (`sp`).
 se_sp_from_eta_star <- function(eta_star, pi0, pi1, check = TRUE) {
   Delta <- pi0 + pi1 - 1
   eta   <- eta_star * Delta + (1 - pi0)
@@ -47,6 +80,19 @@ se_sp_from_eta_star <- function(eta_star, pi0, pi1, check = TRUE) {
   c(se = se, sp = sp)
 }
 
+#' Calculate Sensitivity and Specificity from η, π_1, π_0
+#'
+#' @param eta The true probability of a positive classification,
+#'   i.e., η = P(D = 1).
+#' @param pi0 Probability of a true negative classification,
+#'   i.e., π_0 = P(D = 0 | D* = 0).
+#' @param pi1 Probability of a true positive classification,
+#'   i.e., π_1 = P(D = 1 | D* = 1).
+#' @param check Logical. If TRUE (default), checks that `eta_star` is
+#'   between 0 and 1 and that sensitivity and specificity do not exceed 1.
+#'
+#' @return A named numeric vector containing the sensitivity (`se`)
+#'   and specificity (`sp`).
 se_sp_from_eta <- function(eta, pi0, pi1, check = TRUE) {
   eta_star <- (eta - (1 - pi0)) / (pi0 + pi1 - 1)
   se_sp_from_eta_star(eta_star, pi0, pi1, check)
@@ -55,12 +101,35 @@ se_sp_from_eta <- function(eta, pi0, pi1, check = TRUE) {
 # =====================================================
 # Estimators
 # =====================================================
-# Empirical CDFs of Y in each (Z, D*) cell, evaluated on `grid`
+#' Calculate Empirical CDFs Within Each (Z, D*) Cell
+#'
+#' @param Y A numeric vector of outcome observations.
+#' @param Z A binary vector of the instrument assignment.
+#' @param Dstar A binary vector of the observed-misclassified treatment status.
+#' @param grid A numeric vector of evaluation points.
+#'
+#' @return A list containing the empirical CDFs of `Y` evaluated at
+#' `grid` for each combination of `Z` and `Dstar`:
+#'   `F11` (Z = 1, D* = 1), `F10` (Z = 1, D* = 0),
+#'   `F01` (Z = 0, D* = 1), and `F00` (Z = 0, D* = 0).
 cell_cdfs <- function(Y, Z, Dstar, grid) {
   f <- function(z, d) ecdf(Y[Z == z & Dstar == d])(grid)
   list(F11 = f(1, 1), F10 = f(1, 0), F01 = f(0, 1), F00 = f(0, 0))
 }
 
+#' Estimate Naive Complier CDFs
+#'
+#' @param cells A list containing the empirical CDFs of `Y` in each
+#'   `(Z, D*)` cell, as returned by `cell_cdfs()`.
+#' @param q1 Probability of observed treatment assignment (`D* = 1`)
+#'   given `Z = 1`, i.e., q_1 = P(D* = 1 | Z = 1).
+#' @param q0 Probability of observed treatment assignment (`D* = 1`)
+#'   given `Z = 0`, i.e., q_0 = P(D* = 1 | Z = 0).
+#'
+#' @return A list containing the estimated naive complier CDFs for
+#'   `D = 1` (`F1`) and `D = 0` (`F0`), along with the estimated
+#'   proportions of always-takers (`phi_at`), never-takers (`phi_nt`),
+#'   and compliers (`phi_co`).
 estimate_naive <- function(cells, q1, q0) {
   phi_at <- q0; phi_nt <- 1 - q1; phi_co <- q1 - q0
   with(cells, list(
@@ -70,6 +139,23 @@ estimate_naive <- function(cells, q1, q0) {
   ))
 }
 
+#' Estimate Complier CDFs Using the Mixture Approach
+#'
+#' @param cells A list containing the empirical CDFs of `Y` in each
+#'   `(Z, D*)` cell, as returned by `cell_cdfs()`.
+#' @param q1 Probability of observed treatment assignment (`D* = 1`)
+#'   given `Z = 1`, i.e., q_1 = P(D* = 1 | Z = 1).
+#' @param q0 Probability of observed treatment assignment (`D* = 1`)
+#'   given `Z = 0`, i.e., q_0 = P(D* = 1 | Z = 0).
+#' @param se Sensitivity of the misclassified treatment indicator,
+#'   i.e., P(D* = 1 | D = 1).
+#' @param sp Specificity of the misclassified treatment indicator,
+#'   i.e., P(D* = 0 | D = 0).
+#'
+#' @return A list containing the estimated complier CDFs for
+#'   `D = 1` (`F1`) and `D = 0` (`F0`), along with the estimated
+#'   proportions of always-takers (`phi_at`), never-takers (`phi_nt`),
+#'   and compliers (`phi_co`).
 estimate_mixture <- function(cells, q1, q0, se, sp) {
   p_from_q <- function(q) (q - (1 - sp)) / (se + sp - 1)
   p_1 <- p_from_q(q1); p_0 <- p_from_q(q0)
@@ -90,7 +176,24 @@ estimate_mixture <- function(cells, q1, q0, se, sp) {
   ))
 }
 
-# Naive + mixture, raw + rearranged  ->  8 x m matrix (rows = ALL_NAMES)
+#' Estimate Naive and Mixture-Based Complier CDFs Before and After
+#' Rearrangement and Truncation
+#' @param Y A numeric vector of outcome observations.
+#' @param Z A binary vector of instrument assignment.
+#' @param Dstar A binary vector of observed-misclassified treatment status.
+#' @param grid A numeric vector of evaluation points.
+#' @param se Sensitivity of the misclassified treatment indicator,
+#'   i.e., P(D* = 1 | D = 1).
+#' @param sp Specificity of the misclassified treatment indicator,
+#'   i.e., P(D* = 0 | D = 0).
+#'
+#' @return A list containing:
+#'   - `cdf`: A matrix of estimated complier CDFs for `D = 1` and
+#'     `D = 0`, using both the naive and mixture approaches, before
+#'     and after rearrangement and truncation.
+#'   - `phi`: A matrix of estimated proportions of always-takers
+#'     (`phi_at`), never-takers (`phi_nt`), and compliers (`phi_co`)
+#'     using the naive and mixture approaches.
 estimate_all <- function(Y, Z, Dstar, grid, se, sp) {
   cells <- cell_cdfs(Y, Z, Dstar, grid)
   q1 <- mean(Dstar[Z == 1]); q0 <- mean(Dstar[Z == 0])
@@ -106,32 +209,71 @@ estimate_all <- function(Y, Z, Dstar, grid, se, sp) {
 }
 
 # =====================================================
-# Truth / weight matrices (8 x m), one row per estimator
+# Prepare DataFrames for plotting
 # =====================================================
+#' Expand CDF Vectors into an Estimator-Specific Matrix
+#'
+#' @param v1 A numeric vector of CDF values for the treated arm.
+#' @param v0 A numeric vector of CDF values for the untreated arm.
+#' @param v1_rr A numeric vector of rearranged CDF values for the treated
+#'   arm. Defaults to `v1`.
+#' @param v0_rr A numeric vector of rearranged CDF values for the untreated
+#'   arm. Defaults to `v0`.
+#'
+#' @return A matrix with eight rows, one for each estimator defined in
+#'   `ALL_NAMES`, containing the corresponding CDF values.
 expand_by_arm <- function(v1, v0, v1_rr = v1, v0_rr = v0) {
   out <- rbind(v1, v1, v0, v0, v1_rr, v1_rr, v0_rr, v0_rr)
   dimnames(out) <- list(ALL_NAMES, NULL)
   out
 }
 
+#' Add Estimator Labels to a Data Frame
+#'
+#' @param df A data frame containing an `estimator` column.
+#'
+#' @return The input data frame with three additional columns:
+#'   `version` (raw or rearranged), `method` (naive or mixture),
+#'   and `arm` (treated or untreated complier CDF).
 label_estimators <- function(df) {
   df$version <- ifelse(grepl("_rr$", df$estimator), "rearranged", "raw")
   df$method  <- ifelse(grepl("^naive", df$estimator), "naive", "mixture")
   df$arm     <- ifelse(grepl("1", df$estimator), "F_co^(1)", "F_co^(0)")
   df
 }
-arm_label <- function(x) ifelse(grepl("\\(1\\)", x), "F[co]^{(1)}", "F[co]^{(0)}")
+#' Convert Complier CDF Labels to Plotting Expressions
+#'
+#' @param x A character vector of complier CDF labels.
+#'
+#' @return A character vector containing the corresponding plotmath
+#'   expressions for the treated and untreated complier CDFs.
+arm_label <- function(x) {
+  ifelse(grepl("\\(1\\)", x), "F[co]^{(1)}", "F[co]^{(0)}")
+}
 
 # =====================================================
 # Metrics
 # =====================================================
-# res: [8, m, R]; truth, w: 8 x m  (w defaults to uniform weights)
+#' Calculate Estimation Error Metrics Across Simulation Replications
+#'
+#' @param res An array of estimated CDF values with dimensions
+#'   (number of estimators, number of grid points, number of replications).
+#' @param truth A matrix of true CDF values, with one row per estimator
+#'   and one column per grid point.
+#' @param w An optional matrix of weights for the grid points, with the
+#'   same dimensions as `truth`. Defaults to uniform weights.
+#'
+#' @return A data frame containing the following error metrics for each
+#'   estimator: sup-norm error (`sup_error`), weighted L1 error
+#'   (`L1_error`), weighted L2 error (`L2_error`), mean squared error
+#'   (`MSE`), and sup-norm bias (`sup_bias`). The results are also
+#'   labeled by arm, method, and version.
 calculate_metrics <- function(res, truth, w = NULL) {
   m <- dim(res)[2]
   if (is.null(w)) w <- matrix(1 / m, nrow(truth), m, dimnames = list(rownames(truth), NULL))
   
   out <- do.call(rbind, lapply(dimnames(res)[[1]], function(est) {
-    err <- res[est, , ] - truth[est, ]          # m x R
+    err <- res[est, , ] - truth[est, ]
     wi  <- w[est, ]
     data.frame(
       estimator = est,
@@ -149,11 +291,35 @@ calculate_metrics <- function(res, truth, w = NULL) {
   out
 }
 
+#' Extract a Quantile from a CDF
+#'
+#' @param Fvals A numeric vector of CDF values evaluated on `grid`.
+#' @param grid A numeric vector of evaluation points corresponding to
+#'   the CDF values in `Fvals`.
+#' @param p A probability level between 0 and 1.
+#'
+#' @return The smallest grid value at which the CDF reaches or exceeds
+#'   `p`. Returns `NA` if the CDF does not reach `p` on the grid.
 quant_from_cdf <- function(Fvals, grid, p) {
   k <- which(Fvals >= p)[1]
   if (is.na(k)) NA_real_ else grid[k]
 }
 
+#' Calculate Quantile Estimates and Bias Across Simulation Replications
+#'
+#' @param res An array of estimated CDF values with dimensions
+#'   (number of estimators, number of grid points, number of replications).
+#' @param grid A numeric vector of evaluation points corresponding to
+#'   the CDF values in `res` and `truth`.
+#' @param probs A numeric vector of quantile probability levels.
+#' @param truth A matrix of true CDF values, with one row per estimator
+#'   and one column per grid point.
+#'
+#' @return A data frame containing, for each estimator and probability
+#'   level, the true quantile (`true`), mean estimated quantile
+#'   (`mean_est`) across replications, bias (`bias`), and number of 
+#'   missing quantile estimates (`n_NA`). The results are also labeled 
+#'   by arm, method, and version.
 quantile_table <- function(res, grid, probs, truth) {
   out <- do.call(rbind, lapply(dimnames(res)[[1]], function(est) {
     do.call(rbind, lapply(probs, function(p) {
@@ -173,14 +339,35 @@ quantile_table <- function(res, grid, probs, truth) {
 }
 
 # =====================================================
-# Monotonicity diagnostics (rows of `curves` = curves)
+# Monotonicity diagnostics
 # =====================================================
+#' Check Monotonicity of an Estimated CDF
+#'
+#' @param F A numeric vector of CDF values evaluated on an ordered grid.
+#' @param tol A numerical tolerance for identifying monotonicity violations.
+#'   Defaults to 1e-10.
+#'
+#' @return A data frame containing whether any monotonicity violations
+#'   were detected (`Violated`), the number of violations
+#'   (`N_violations`), the minimum increment between consecutive CDF
+#'   values (`Minimum_increment`), and the maximum absolute increment
+#'   (`Maximum_increment_abs`).
 check_monotone <- function(F, tol = 1e-10) {
   d <- diff(F)
   data.frame(Violated = any(d < -tol), N_violations = sum(d < -tol),
              Minimum_increment = round(min(d), 6),
              Maximum_increment_abs = round(max(abs(d)), 6))
 }
+
+#' Summarize Monotonicity Checks Across Multiple CDF Curves
+#'
+#' @param curves A matrix of CDF curves, with one curve per row and
+#'   evaluation points across columns.
+#'
+#' @return A data frame containing the monotonicity check results for
+#'   each curve, including the curve name, whether monotonicity
+#'   violations were detected, the number of violations, the minimum
+#'   increment, and the maximum absolute increment.
 monotone_table <- function(curves) {
   do.call(rbind, lapply(rownames(curves), function(nm)
     cbind(Curve = nm, check_monotone(curves[nm, ]))))
@@ -189,6 +376,16 @@ monotone_table <- function(curves) {
 # =====================================================
 # Plots
 # =====================================================
+#' Plot CDF Estimation Error Metrics and Bias
+#'
+#' @param metrics A data frame containing the estimation error metrics
+#'   and estimator labels, as returned by `calculate_metrics()`.
+#' @param which A character vector specifying the metrics to plot.
+#'   Defaults to `sup_error`, `L1_error`, `L2_error`, and `sup_bias`.
+#' @param subtitle An optional character string specifying the plot subtitle.
+#'
+#' @return A ggplot object displaying the selected estimation error
+#'   metrics and bias by estimation method, version, and complier arm.
 plot_metrics <- function(metrics,
                          which = c("sup_error", "L1_error", "L2_error", "sup_bias"),
                          subtitle = NULL) {
@@ -208,11 +405,20 @@ plot_metrics <- function(metrics,
     scale_fill_manual(values = FILL_MV, labels = FILL_MV_LABELS, name = NULL) +
     scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
     guides(fill = guide_legend(nrow = 2)) +
-    labs(x = NULL, y = "Mean error / bias over MC replications",
-         title = "CDF estimation error and bias by method and version",
+    labs(x = NULL, y = "Mean errors / bias over MC replications",
+         title = "CDF estimation error and bias by method",
          subtitle = subtitle)
 }
 
+#' Plot Estimated and True Complier Quantiles
+#'
+#' @param qt A data frame containing true and mean estimated quantiles,
+#'   along with their probability levels, estimation methods, versions,
+#'   and complier arms, as returned by `quantile_table()`.
+#'
+#' @return A ggplot object comparing mean estimated quantiles with
+#'   their true values across quantile levels, methods, versions,
+#'   and complier arms.
 plot_quantiles <- function(qt) {
   qt <- qt %>% mutate(arm = factor(arm_label(arm), levels = c("F[co]^{(1)}", "F[co]^{(0)}")),
                       p_f = factor(paste0(100 * p, "%"), levels = paste0(100 * sort(unique(p)), "%")))
@@ -229,6 +435,14 @@ plot_quantiles <- function(qt) {
     labs(x = "Quantile level", y = "Mean estimated quantile", title = "Estimated vs true quantiles")
 }
 
+#' Plot Bias of Estimated Complier Quantiles
+#'
+#' @param qt A data frame containing quantile estimates and their biases,
+#'   along with probability levels, estimation methods, versions,
+#'   and complier arms, as returned by `quantile_table()`.
+#'
+#' @return A ggplot object displaying quantile estimation bias across
+#'   probability levels, methods, versions, and complier arms.
 plot_quantile_bias <- function(qt) {
   qt <- qt %>% mutate(arm = factor(arm_label(arm), levels = c("F[co]^{(1)}", "F[co]^{(0)}")),
                       p_f = factor(paste0(100 * p, "%"), levels = paste0(100 * sort(unique(p)), "%")))
@@ -241,7 +455,20 @@ plot_quantile_bias <- function(qt) {
     labs(x = "Quantile level", y = "Bias (mean estimate - true)", title = "Bias of estimated quantiles")
 }
 
-# Mean CDFs: raw (top) vs rearranged (bottom), F_co^1 vs F_co^0
+#' Plot Average Estimated Complier CDFs
+#'
+#' @param res An array of estimated CDF values with dimensions
+#'   (number of estimators, number of grid points, number of replications).
+#' @param grid A numeric vector of evaluation points corresponding to
+#'   the CDF values in `res` and `truth`.
+#' @param truth A matrix of true CDF values, with one row per estimator
+#'   and one column per grid point.
+#' @param truth_label A character string specifying the legend label
+#'   for the true CDFs. Defaults to `"True"`.
+#'
+#' @return A ggplot object displaying the true CDFs and average estimated
+#'   CDFs obtained using the naive and mixture approaches, before and
+#'   after rearrangement, for both complier arms.
 plot_mean_cdfs <- function(res, grid, truth, truth_label = "True") {
   est_mean <- apply(res, c(1, 2), mean, na.rm = TRUE)
   build <- function(suffix, version) {

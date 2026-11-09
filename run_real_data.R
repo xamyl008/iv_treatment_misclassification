@@ -1,17 +1,20 @@
 source("./functions_shared.R")
 source("./functions_real_data.R")
 
-# ---- Data & parameters ----
+# ---- Data and parameters ----
 merged_data <- load_oregon("./Data/oregonhie_merged_data.RData")
-pi0 <- 0.75; pi1 <- 0.70
-n_rep <- 1000
-probs <- c(0.25, 0.75, 0.90)
+pi0 <- 0.85; pi1 <- 0.90      # π_0 = P(D = 0| D* = 0), π_1 = P(D = 1| D* = 1)
+n_rep <- 1000                 # Number of Monte Carlo replications
+probs <- c(0.25, 0.75, 0.90)  # quantiles of interest
 
 set.seed(1)
+# Calculate sensitivity and specificity using the observed treatment
 sesp <- se_sp_from_eta(mean(merged_data$D), pi0, pi1)
 se <- sesp[["se"]]; sp <- sesp[["sp"]]
+# Generate replications of the misclassified treatment indicator.
 Dstar_reps <- generate_Dstar_reps(merged_data$D, se, sp, n_rep)
 
+# outcome evaluation grid
 grid   <- seq(min(merged_data$Y), max(merged_data$Y), length.out = 200)
 breaks <- seq(min(merged_data$Y), max(merged_data$Y), length.out = 31)
 
@@ -44,7 +47,7 @@ print(round_tbl(metrics))
 print(plot_metrics(metrics, which = c("sup_error", "MSE"),
                    subtitle = paste("Average across", n_rep, "realizations")))
 
-qt <- quantile_table(out$res, grid, probs, truth)  # table only, no plots
+qt <- quantile_table(out$res, grid, probs, truth)
 print(round_tbl(qt))
 
 # ---- Class proportions ----
@@ -52,6 +55,6 @@ phi_results <- phi_table(bench$phi, out$phi)
 print(phi_results)
 print(plot_phi(phi_results, n_rep))
 
-# ---- Monotonicity ----
+# ---- Monotonicity checks ----
 curves <- rbind(apply(out$res, c(1, 2), mean), `rownames<-`(truth, paste0("benchmark_", ALL_NAMES)))
 print(monotone_table(curves))
