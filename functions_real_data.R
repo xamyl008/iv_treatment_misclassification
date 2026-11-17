@@ -191,12 +191,12 @@ plot_counts <- function(counts, title, ylab, subtitle = NULL, digits = 0) {
 #'   the naive and mixture approaches across Monte Carlo replications.
 #'
 #' @return A data frame comparing the benchmark proportions with the
-#'   average naive and mixture estimates, rounded to four decimal places.
+#'   average naive and mixture estimates, rounded to 3 decimal places.
 phi_table <- function(bench_phi, phi_arr) {
   avg <- apply(phi_arr, c(1, 2), mean)
   data.frame(Method = c("Benchmark: true D", "Naive: D*", "Mixture: D*"),
              rbind(bench_phi, avg["naive", ], avg["mixture", ]), row.names = NULL) %>%
-    mutate(across(where(is.numeric), ~ round(.x, 4)))
+    mutate(across(where(is.numeric), ~ round(.x, 3)))
 }
 
 #' Plot Average Estimated Principal Stratum Proportions
@@ -207,10 +207,12 @@ phi_table <- function(bench_phi, phi_arr) {
 #'   as returned by `phi_table()`.
 #' @param n_rep Number of Monte Carlo replications used to obtain the
 #'   average estimates.
+#' @param subtitle An optional character string specifying the plot subtitle.
 #'
-#' @return A ggplot object comparing the average estimated proportions
-#'   of always-takers, never-takers, and compliers across the three methods.
-plot_phi <- function(phi_results, n_rep) {
+#' @return A ggplot object comparing the estimated proportions of
+#'   always-takers, never-takers, and compliers across the benchmark,
+#'   naive, and mixture approaches.
+plot_phi <- function(phi_results, n_rep, subtitle = NULL) {
   lv <- c("Benchmark: true D", "Naive: D*", "Mixture: D*")
   phi_results %>%
     pivot_longer(c(phi_at, phi_nt, phi_co), names_to = "Class", values_to = "Proportion") %>%
@@ -219,13 +221,12 @@ plot_phi <- function(phi_results, n_rep) {
            Method = factor(Method, levels = lv)) %>%
     ggplot(aes(Method, Proportion, fill = Method)) +
     geom_col(width = 0.7) +
-    geom_text(aes(label = sprintf("%.4f", Proportion)), vjust = -0.3, size = 3.5) +
+    geom_text(aes(label = sprintf("%.3f", Proportion)), vjust = -0.3, size = 3.5) +
     facet_wrap(~ Class, nrow = 1) +
     scale_fill_manual(values = c("Benchmark: true D" = "darkturquoise",
-                                 "Naive: D*" = "purple", "Mixture: D*" = "deeppink")) +
+                                 "Naive: D*" = "purple4", "Mixture: D*" = "deeppink")) +
     scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
-    labs(title = "Average Class Proportions",
-         subtitle = paste("Naive and mixture estimates averaged across", n_rep, "realizations"),
+    labs(title = "Average Class Proportions", subtitle = subtitle,
          x = NULL, y = "Proportion") +
     theme(legend.position = "none", axis.text.x = element_text(angle = 30, hjust = 1))
 }

@@ -1,7 +1,8 @@
 #' Define Parameters for the Simulation Study
 #'
 #' @param strength A character string specifying the instrument strength.
-#'   Must be `"strong"`, `"medium"`, or `"weak"`.
+#'   Must be `"strong"`, `"medium"`, or `"weak"`. Determines the treatment
+#'   probabilities `p1` and `p0`.
 #' @param pi0 Probability of a true negative classification,
 #'   i.e., π_0 = P(D = 0 | D* = 0).
 #' @param pi1 Probability of a true positive classification,
@@ -62,9 +63,7 @@ sim_once <- function(n, par, grid) {
                                 ifelse(S == "at", mu["at"], mu["nt"])))
     Dstar <- rbinom(n, 1, ifelse(D == 1, se, 1 - sp))
     
-    # se, sp re-estimated from D* in every replication
-    sesp <- se_sp_from_eta_star(mean(Dstar), pi0, pi1, check = FALSE)
-    estimate_all(Y, Z, Dstar, grid, sesp[["se"]], sesp[["sp"]])
+    estimate_all(Y, Z, Dstar, grid, se, sp)
   })
 }
 

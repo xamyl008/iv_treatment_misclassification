@@ -2,6 +2,7 @@ library(dplyr)
 library(tidyr)
 library(ggplot2)
 library(quantreg)
+library(patchwork)
 
 # =====================================================
 # CONSTANTS & COLORS
@@ -15,9 +16,9 @@ FILL_MV <- c("naive.raw"          = "purple4",
              "mixture.raw"        = "deeppink",
              "mixture.rearranged" = "plum1")
 FILL_MV_LABELS <- c("naive.raw"          = "Naive (raw)",
-                    "naive.rearranged"   = "Naive (rearranged + truncated)",
+                    "naive.rearranged"   = "Naive (trunc.)",
                     "mixture.raw"        = "Mixture (raw)",
-                    "mixture.rearranged" = "Mixture (rearranged + truncated)")
+                    "mixture.rearranged" = "Mixture (trunc.)")
 theme_set(theme_bw(base_size = 12) +
             theme(panel.grid.minor = element_blank(),
                   strip.background = element_rect(fill = "grey95"),
@@ -30,11 +31,11 @@ theme_set(theme_bw(base_size = 12) +
 #' Round Numeric Columns in a Data Frame
 #'
 #' @param df A data frame.
-#' @param digits Number of decimal places to round to (default: 4).
+#' @param digits Number of decimal places to round to. Defaults to 3.
 #'
 #' @return A data frame with all numeric columns rounded to the
 #'   specified number of decimal places.
-round_tbl <- function(df, digits = 4) {
+round_tbl <- function(df, digits = 3) {
   df %>%
     mutate(across(where(is.numeric), ~ round(.x, digits)))
 }
@@ -45,7 +46,9 @@ round_tbl <- function(df, digits = 4) {
 #' @param y A numeric vector of estimated CDF values evaluated at the
 #'   points in `x`.
 #'   
-#' @autor Chernozhukov et al. 2010
+#' @references Chernozhukov, V., Fernández‐Val, I., & Galichon, A. (2010). 
+#' Quantile and Probability Curves Without Crossing. 
+#' Econometrica, 78(3), 1093–1125. https://doi.org/10.3982/ECTA7880
 #'
 #' @return A numeric vector containing the rearranged CDF values,
 #'   truncated to the interval [0, 1].
@@ -88,8 +91,9 @@ se_sp_from_eta_star <- function(eta_star, pi0, pi1, check = TRUE) {
 #'   i.e., π_0 = P(D = 0 | D* = 0).
 #' @param pi1 Probability of a true positive classification,
 #'   i.e., π_1 = P(D = 1 | D* = 1).
-#' @param check Logical. If TRUE (default), checks that `eta_star` is
-#'   between 0 and 1 and that sensitivity and specificity do not exceed 1.
+#' @param check Logical. If TRUE (default), checks that the calculated
+#'   `eta_star` is strictly between 0 and 1 and that sensitivity and
+#'   specificity do not exceed 1.
 #'
 #' @return A named numeric vector containing the sensitivity (`se`)
 #'   and specificity (`sp`).
@@ -187,13 +191,10 @@ estimate_mixture <- function(cells, q1, q0, se, sp) {
 #' @param sp Specificity of the misclassified treatment indicator,
 #'   i.e., P(D* = 0 | D = 0).
 #'
-#' @return A list containing:
-#'   - `cdf`: A matrix of estimated complier CDFs for `D = 1` and
-#'     `D = 0`, using both the naive and mixture approaches, before
-#'     and after rearrangement and truncation.
-#'   - `phi`: A matrix of estimated proportions of always-takers
-#'     (`phi_at`), never-takers (`phi_nt`), and compliers (`phi_co`)
-#'     using the naive and mixture approaches.
+#' @return A list containing the estimated complier CDFs (`cdf`) for
+#'   both treatment arms, using the naive and mixture approaches,
+#'   before and after rearrangement and truncation, and the estimated
+#'   principal stratum proportions (`phi`) for both approaches.
 estimate_all <- function(Y, Z, Dstar, grid, se, sp) {
   cells <- cell_cdfs(Y, Z, Dstar, grid)
   q1 <- mean(Dstar[Z == 1]); q0 <- mean(Dstar[Z == 0])
@@ -227,7 +228,6 @@ expand_by_arm <- function(v1, v0, v1_rr = v1, v0_rr = v0) {
   dimnames(out) <- list(ALL_NAMES, NULL)
   out
 }
-
 #' Add Estimator Labels to a Data Frame
 #'
 #' @param df A data frame containing an `estimator` column.
@@ -376,19 +376,21 @@ monotone_table <- function(curves) {
 # =====================================================
 # Plots
 # =====================================================
-#' Plot CDF Estimation Error Metrics and Bias
+#' Plot CDF Estimation Error Metrics Across Multiple Scenarios
 #'
 #' @param metrics A data frame containing the estimation error metrics
 #'   and estimator labels, as returned by `calculate_metrics()`.
 #' @param which A character vector specifying the metrics to plot.
-#'   Defaults to `sup_error`, `L1_error`, `L2_error`, and `sup_bias`.
+#'   Defaults to `sup_error`, `L1_error`, and `L2_error`.
 #' @param subtitle An optional character string specifying the plot subtitle.
+#' @param title An optional character string specifying the plot title.
 #'
 #' @return A ggplot object displaying the selected estimation error
-#'   metrics and bias by estimation method, version, and complier arm.
+#'   metrics by estimation method, version, and complier arm.
 plot_metrics <- function(metrics,
-                         which = c("sup_error", "L1_error", "L2_error", "sup_bias"),
-                         subtitle = NULL) {
+                         which = c("sup_error", "L1_error", "L2_error"),
+                         subtitle = NULL,
+                         title = NULL) {
   metrics %>%
     pivot_longer(all_of(which), names_to = "metric", values_to = "value") %>%
     mutate(metric  = factor(metric, levels = which),
@@ -399,27 +401,88 @@ plot_metrics <- function(metrics,
     ggplot(aes(method, value, fill = grp)) +
     geom_col(position = position_dodge(width = 0.75), width = 0.7,
              colour = "black", linewidth = 0.3) +
-    geom_text(aes(label = sprintf("%.4f", value)),
-              position = position_dodge(width = 0.75), vjust = -0.4, size = 3) +
+    geom_text(aes(label = sprintf("%.3f", value)),
+              position = position_dodge(width = 0.90),
+              vjust = -0.4, size = 2) +
     facet_grid(metric ~ arm, scales = "free_y", labeller = labeller(arm = label_parsed)) +
     scale_fill_manual(values = FILL_MV, labels = FILL_MV_LABELS, name = NULL) +
-    scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
-    guides(fill = guide_legend(nrow = 2)) +
-    labs(x = NULL, y = "Mean errors / bias over MC replications",
-         title = "CDF estimation error and bias by method",
-         subtitle = subtitle)
+    scale_y_continuous(expand = expansion(mult = c(0, 0.25)),
+                       breaks = scales::breaks_pretty(n = 3)) +
+    guides(fill = guide_legend(nrow = 1)) +
+    labs(x = NULL, y = "Error", title = title, subtitle = subtitle) +
+    theme(plot.title     = element_text(size = 10, face = "bold"),
+          plot.subtitle  = element_text(size = 8),
+          strip.text.x   = element_text(size = 8, margin = margin(2, 2, 2, 2)),
+          strip.background = element_rect(fill = "grey95"))
 }
+
+#' Plot CDF Estimation Error Metrics panel
+#'
+#' @param metrics_list A list of data frames containing the estimation
+#'   error metrics and estimator labels, as returned by `calculate_metrics()`.
+#' @param subtitles An optional list of character strings specifying
+#'   the subtitle for each panel. Defaults to `NULL`.
+#' @param reps Number of Monte Carlo replications used to obtain the
+#'   average estimates.
+#' @param ncol Number of columns in the plot layout. Defaults to 2.
+#' @param which A character vector specifying the metrics to plot.
+#'   Defaults to `sup_error`, `L1_error`, and `L2_error`.
+#'
+#' @return A combined ggplot object displaying the selected estimation
+#'   error metrics across multiple scenarios, with a shared legend.
+plot_metrics_panel <- function(metrics_list, subtitles = NULL, reps, ncol = 2,
+                               which = c("sup_error", "L1_error", "L2_error")) {
+  if (is.null(subtitles)) subtitles <- vector("list", length(metrics_list))
+  plots <- Map(function(m, s) plot_metrics(m, which = which, subtitle = s),
+               metrics_list, subtitles)
+  patchwork::wrap_plots(plots, ncol = ncol, guides = "collect") +
+    patchwork::plot_annotation(
+      title = paste0("Average CDF estimation error | average over ", reps, " replications"),
+      theme = theme(plot.title = element_text(size = 16, face = "bold", hjust = 0.5))) &
+    theme(legend.position   = "bottom",
+          legend.text       = element_text(size = 7),
+          legend.key.size   = unit(0.35, "cm"),
+          legend.key.height = unit(0.3, "cm"),
+          legend.spacing.x  = unit(0.15, "cm"),
+          legend.margin     = margin(0, 0, 0, 0),
+          legend.box.margin = margin(-4, 0, 0, 0))
+}
+
+#' Create Plot Labels from Simulation Parameters
+#'
+#' @param pi0 Probability of a true negative classification,
+#'   i.e., π_0 = P(D = 0 | D* = 0).
+#' @param pi1 Probability of a true positive classification,
+#'   i.e., π_1 = P(D = 1 | D* = 1).
+#' @param p1 Optional probability of treatment assignment (`D = 1`)
+#'   given `Z = 1`. If provided, `p0` is also included in the label.
+#' @param p0 Optional probability of treatment assignment (`D = 1`)
+#'   given `Z = 0`. Used when `p1` is provided.
+#' @param reps Number of Monte Carlo replications. Defaults to `NULL`.
+#'
+#' @return A parsed plotmath expression containing the specified
+#'   simulation parameters and, if provided, the number of replications.
+param_label <- function(pi0, pi1, p1 = NULL, p0 = NULL, reps = NULL) {
+  txt <- sprintf("pi[0]==%.2f~~pi[1]==%.2f", pi0, pi1)
+  if (!is.null(p1))   txt <- paste0(txt, sprintf("~~p[1]==%.2f~~p[0]==%.2f", p1, p0))
+  if (!is.null(reps)) txt <- paste0(txt, sprintf("~~'|'~~'average over %d replications'", reps))
+  parse(text = txt)
+}
+
 
 #' Plot Estimated and True Complier Quantiles
 #'
 #' @param qt A data frame containing true and mean estimated quantiles,
 #'   along with their probability levels, estimation methods, versions,
 #'   and complier arms, as returned by `quantile_table()`.
+#' @param subtitle An optional character string specifying the plot subtitle.
+#' @param title A character string specifying the plot title.
+#'   Defaults to `"Estimated vs true quantiles"`.
 #'
 #' @return A ggplot object comparing mean estimated quantiles with
 #'   their true values across quantile levels, methods, versions,
 #'   and complier arms.
-plot_quantiles <- function(qt) {
+plot_quantiles <- function(qt, subtitle = NULL, title = "Estimated vs true quantiles") {
   qt <- qt %>% mutate(arm = factor(arm_label(arm), levels = c("F[co]^{(1)}", "F[co]^{(0)}")),
                       p_f = factor(paste0(100 * p, "%"), levels = paste0(100 * sort(unique(p)), "%")))
   true_df <- qt %>% distinct(arm, p_f, true)
@@ -432,7 +495,10 @@ plot_quantiles <- function(qt) {
     scale_colour_manual(values = COL_METHOD, name = NULL) +
     scale_shape_manual(values = c(raw = 16, rearranged = 17), name = NULL) +
     scale_linetype_manual(values = c(True = "solid"), name = NULL) +
-    labs(x = "Quantile level", y = "Mean estimated quantile", title = "Estimated vs true quantiles")
+    labs(x = "Quantile level", y = "Mean estimated quantile",
+         title = title, subtitle = subtitle) +
+    theme(plot.title = element_text(size = 10, face = "bold"),
+          plot.subtitle = element_text(size = 8))
 }
 
 #' Plot Bias of Estimated Complier Quantiles
@@ -440,10 +506,13 @@ plot_quantiles <- function(qt) {
 #' @param qt A data frame containing quantile estimates and their biases,
 #'   along with probability levels, estimation methods, versions,
 #'   and complier arms, as returned by `quantile_table()`.
+#' @param subtitle An optional character string specifying the plot subtitle.
+#' @param title A character string specifying the plot title.
+#'   Defaults to `"Bias of estimated quantiles"`.
 #'
 #' @return A ggplot object displaying quantile estimation bias across
 #'   probability levels, methods, versions, and complier arms.
-plot_quantile_bias <- function(qt) {
+plot_quantile_bias <- function(qt, subtitle = NULL, title = "Bias of estimated quantiles") {
   qt <- qt %>% mutate(arm = factor(arm_label(arm), levels = c("F[co]^{(1)}", "F[co]^{(0)}")),
                       p_f = factor(paste0(100 * p, "%"), levels = paste0(100 * sort(unique(p)), "%")))
   ggplot(qt, aes(p_f, bias, colour = method, shape = version)) +
@@ -452,8 +521,75 @@ plot_quantile_bias <- function(qt) {
     facet_wrap(~ arm, labeller = label_parsed) +
     scale_colour_manual(values = COL_METHOD, name = NULL) +
     scale_shape_manual(values = c(raw = 16, rearranged = 17), name = NULL) +
-    labs(x = "Quantile level", y = "Bias (mean estimate - true)", title = "Bias of estimated quantiles")
+    labs(x = "Quantile level", y = "Bias",
+         title = title, subtitle = subtitle) +
+    theme(plot.title = element_text(size = 10, face = "bold"),
+          plot.subtitle = element_text(size = 8))
 }
+
+#' Combine Multiple Plots with a Shared Legend and Common Title
+#'
+#' @param plots A list of ggplot objects to combine.
+#' @param title A character string specifying the common plot title.
+#' @param ncol Number of columns in the plot layout. Defaults to 2.
+#'
+#' @return A combined patchwork plot with a shared legend and common title.
+combine_panel <- function(plots, title, ncol = 2) {
+  patchwork::wrap_plots(plots, ncol = ncol, guides = "collect") +
+    patchwork::plot_annotation(
+      title = title,
+      theme = theme(plot.title = element_text(size = 16, face = "bold", hjust = 0.5))) &
+    theme(legend.position   = "bottom",
+          legend.text       = element_text(size = 7),
+          legend.key.size   = unit(0.35, "cm"),
+          legend.key.height = unit(0.3, "cm"),
+          legend.spacing.x  = unit(0.15, "cm"),
+          legend.margin     = margin(0, 0, 0, 0),
+          legend.box.margin = margin(-4, 0, 0, 0))
+}
+
+#' Plot Quantile Estimates Across Multiple Scenarios
+#'
+#' @param qt_list A list of data frames containing quantile estimates
+#'   and their true values, as returned by `quantile_table()`,
+#'   with one data frame per scenario.
+#' @param subtitles An optional list of character strings specifying
+#'   the subtitle for each panel. Defaults to `NULL`.
+#' @param reps Number of Monte Carlo replications used to obtain the
+#'   average estimates.
+#' @param ncol Number of columns in the plot layout. Defaults to 2.
+#'
+#' @return A combined ggplot object comparing estimated and true
+#'   complier quantiles across scenarios, with a shared legend.
+plot_quantiles_panel <- function(qt_list, subtitles = NULL, reps, ncol = 2) {
+  if (is.null(subtitles)) subtitles <- vector("list", length(qt_list))
+  plots <- Map(function(q, s) plot_quantiles(q, subtitle = s, title = NULL),
+               qt_list, subtitles)
+  combine_panel(plots, paste0("Estimated vs true quantiles | average over ", reps, " replications"), ncol)
+}
+
+#' Plot Quantile Estimation Bias Across Multiple Scenarios
+#'
+#' @param qt_list A list of data frames containing quantile estimates
+#'   and their biases, as returned by `quantile_table()`,
+#'   with one data frame per scenario.
+#' @param subtitles An optional list of character strings specifying
+#'   the subtitle for each panel. Defaults to `NULL`.
+#' @param reps Number of Monte Carlo replications used to obtain the
+#'   average estimates.
+#' @param ncol Number of columns in the plot layout. Defaults to 2.
+#'
+#' @return A combined ggplot object displaying quantile estimation
+#'   bias across scenarios, with a shared legend.
+plot_quantile_bias_panel <- function(qt_list, subtitles = NULL, reps, ncol = 2) {
+  if (is.null(subtitles)) subtitles <- vector("list", length(qt_list))
+  plots <- Map(function(q, s) plot_quantile_bias(q, subtitle = s, title = NULL),
+               qt_list, subtitles)
+  combine_panel(plots, paste0("Bias of estimated quantiles | average over ", reps, " replications"), ncol)
+}
+
+
+
 
 #' Plot Average Estimated Complier CDFs
 #'
@@ -465,11 +601,12 @@ plot_quantile_bias <- function(qt) {
 #'   and one column per grid point.
 #' @param truth_label A character string specifying the legend label
 #'   for the true CDFs. Defaults to `"True"`.
+#' @param subtitle An optional character string specifying the plot subtitle.
 #'
 #' @return A ggplot object displaying the true CDFs and average estimated
 #'   CDFs obtained using the naive and mixture approaches, before and
 #'   after rearrangement, for both complier arms.
-plot_mean_cdfs <- function(res, grid, truth, truth_label = "True") {
+plot_mean_cdfs <- function(res, grid, truth, truth_label = "True", subtitle = NULL) {
   est_mean <- apply(res, c(1, 2), mean, na.rm = TRUE)
   build <- function(suffix, version) {
     bind_rows(lapply(c("1", "0"), function(a) data.frame(
@@ -490,5 +627,5 @@ plot_mean_cdfs <- function(res, grid, truth, truth_label = "True") {
     facet_grid(version ~ arm, labeller = labeller(arm = label_parsed)) +
     scale_colour_manual(values = c(True = "darkturquoise", Naive = "purple", Mixture = "deeppink"), labels = labs_m) +
     scale_linetype_manual(values = c(True = "solid", Naive = "dotted", Mixture = "dashed"), labels = labs_m) +
-    labs(x = "Y", y = "CDF", title = "Average estimated complier CDFs")
+    labs(x = "Y", y = "CDF", title = "Average estimated complier CDFs", subtitle = subtitle)
 }
