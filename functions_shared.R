@@ -384,14 +384,17 @@ monotone_table <- function(curves) {
 #'   Defaults to `sup_error`, `L1_error`, and `L2_error`.
 #' @param subtitle An optional character string specifying the plot subtitle.
 #' @param title An optional character string specifying the plot title.
+#' @param blank An optional data frame containing a column `value` used
+#'   to control the y-axis range of the plot. Defaults to `NULL`.
 #'
 #' @return A ggplot object displaying the selected estimation error
 #'   metrics by estimation method, version, and complier arm.
 plot_metrics <- function(metrics,
-                         which = c("sup_error", "L1_error", "L2_error"),
-                         subtitle = NULL,
-                         title = NULL) {
-  metrics %>%
+                        which = c("sup_error", "L1_error", "L2_error"),
+                        subtitle = NULL,
+                        title = NULL,
+                        blank = NULL) { 
+  p <- metrics %>%
     pivot_longer(all_of(which), names_to = "metric", values_to = "value") %>%
     mutate(metric  = factor(metric, levels = which),
            arm     = factor(arm_label(arm), levels = c("F[co]^{(1)}", "F[co]^{(0)}")),
@@ -413,7 +416,12 @@ plot_metrics <- function(metrics,
     theme(plot.title     = element_text(size = 10, face = "bold"),
           plot.subtitle  = element_text(size = 8),
           strip.text.x   = element_text(size = 8, margin = margin(2, 2, 2, 2)),
+          strip.text.y     = element_text(size = 8, margin = margin(2, 2, 2, 2)),
           strip.background = element_rect(fill = "grey95"))
+  
+  if (!is.null(blank))
+    p <- p + geom_blank(data = blank, aes(y = value), inherit.aes = FALSE)
+  p
 }
 
 #' Plot CDF Estimation Error Metrics panel
@@ -433,7 +441,16 @@ plot_metrics <- function(metrics,
 plot_metrics_panel <- function(metrics_list, subtitles = NULL, reps, ncol = 2,
                                which = c("sup_error", "L1_error", "L2_error")) {
   if (is.null(subtitles)) subtitles <- vector("list", length(metrics_list))
-  plots <- Map(function(m, s) plot_metrics(m, which = which, subtitle = s),
+  
+  # common upper limit per metric across ALL scenarios
+  blank <- bind_rows(metrics_list) %>%
+    pivot_longer(all_of(which), names_to = "metric", values_to = "value") %>%
+    group_by(metric) %>%
+    summarise(lo = 0, hi = max(value), .groups = "drop") %>%
+    pivot_longer(c(lo, hi), values_to = "value") %>%
+    mutate(metric = factor(metric, levels = which))
+  
+  plots <- Map(function(m, s) plot_metrics(m, which = which, subtitle = s, blank = blank),
                metrics_list, subtitles)
   patchwork::wrap_plots(plots, ncol = ncol, guides = "collect") +
     patchwork::plot_annotation(
@@ -478,15 +495,18 @@ param_label <- function(pi0, pi1, p1 = NULL, p0 = NULL, reps = NULL) {
 #' @param subtitle An optional character string specifying the plot subtitle.
 #' @param title A character string specifying the plot title.
 #'   Defaults to `"Estimated vs true quantiles"`.
+#' @param blank An optional data frame containing a column `y` used to
+#'   control the y-axis range of the plot. Defaults to `NULL`.
 #'
 #' @return A ggplot object comparing mean estimated quantiles with
 #'   their true values across quantile levels, methods, versions,
 #'   and complier arms.
-plot_quantiles <- function(qt, subtitle = NULL, title = "Estimated vs true quantiles") {
+plot_quantiles <- function(qt, subtitle = NULL, title = "Estimated vs true quantiles",
+                           blank = NULL) {  
   qt <- qt %>% mutate(arm = factor(arm_label(arm), levels = c("F[co]^{(1)}", "F[co]^{(0)}")),
                       p_f = factor(paste0(100 * p, "%"), levels = paste0(100 * sort(unique(p)), "%")))
   true_df <- qt %>% distinct(arm, p_f, true)
-  ggplot(qt, aes(x = p_f)) +
+  p <- ggplot(qt, aes(x = p_f)) +
     geom_errorbar(data = true_df, aes(ymin = true, ymax = true, linetype = "True"),
                   width = 0.85, colour = "black", linewidth = 0.9) +
     geom_point(aes(y = mean_est, colour = method, shape = version),
@@ -499,6 +519,9 @@ plot_quantiles <- function(qt, subtitle = NULL, title = "Estimated vs true quant
          title = title, subtitle = subtitle) +
     theme(plot.title = element_text(size = 10, face = "bold"),
           plot.subtitle = element_text(size = 8))
+  if (!is.null(blank))
+    p <- p + geom_blank(data = blank, aes(y = y), inherit.aes = FALSE)
+  p
 }
 
 #' Plot Bias of Estimated Complier Quantiles
@@ -509,13 +532,16 @@ plot_quantiles <- function(qt, subtitle = NULL, title = "Estimated vs true quant
 #' @param subtitle An optional character string specifying the plot subtitle.
 #' @param title A character string specifying the plot title.
 #'   Defaults to `"Bias of estimated quantiles"`.
+#' @param ylim An optional numeric vector of length two specifying the
+#'   lower and upper limits of the displayed y-axis. Defaults to `NULL`.
 #'
 #' @return A ggplot object displaying quantile estimation bias across
 #'   probability levels, methods, versions, and complier arms.
-plot_quantile_bias <- function(qt, subtitle = NULL, title = "Bias of estimated quantiles") {
+plot_quantile_bias <- function(qt, subtitle = NULL, title = "Bias of estimated quantiles",
+                               ylim = NULL) { 
   qt <- qt %>% mutate(arm = factor(arm_label(arm), levels = c("F[co]^{(1)}", "F[co]^{(0)}")),
                       p_f = factor(paste0(100 * p, "%"), levels = paste0(100 * sort(unique(p)), "%")))
-  ggplot(qt, aes(p_f, bias, colour = method, shape = version)) +
+  p <- ggplot(qt, aes(p_f, bias, colour = method, shape = version)) +
     geom_hline(yintercept = 0, linetype = "dashed") +
     geom_point(position = position_dodge(width = 0.6), size = 3) +
     facet_wrap(~ arm, labeller = label_parsed) +
@@ -525,6 +551,8 @@ plot_quantile_bias <- function(qt, subtitle = NULL, title = "Bias of estimated q
          title = title, subtitle = subtitle) +
     theme(plot.title = element_text(size = 10, face = "bold"),
           plot.subtitle = element_text(size = 8))
+  if (!is.null(ylim)) p <- p + coord_cartesian(ylim = ylim)
+  p
 }
 
 #' Combine Multiple Plots with a Shared Legend and Common Title
@@ -563,7 +591,15 @@ combine_panel <- function(plots, title, ncol = 2) {
 #'   complier quantiles across scenarios, with a shared legend.
 plot_quantiles_panel <- function(qt_list, subtitles = NULL, reps, ncol = 2) {
   if (is.null(subtitles)) subtitles <- vector("list", length(qt_list))
-  plots <- Map(function(q, s) plot_quantiles(q, subtitle = s, title = NULL),
+  
+  blank <- bind_rows(qt_list) %>%
+    mutate(arm = factor(arm_label(arm), levels = c("F[co]^{(1)}", "F[co]^{(0)}"))) %>%
+    group_by(arm) %>%
+    summarise(lo = min(c(true, mean_est), na.rm = TRUE),
+              hi = max(c(true, mean_est), na.rm = TRUE), .groups = "drop") %>%
+    pivot_longer(c(lo, hi), values_to = "y")
+  
+  plots <- Map(function(q, s) plot_quantiles(q, subtitle = s, title = NULL, blank = blank),
                qt_list, subtitles)
   combine_panel(plots, paste0("Estimated vs true quantiles | average over ", reps, " replications"), ncol)
 }
@@ -583,7 +619,11 @@ plot_quantiles_panel <- function(qt_list, subtitles = NULL, reps, ncol = 2) {
 #'   bias across scenarios, with a shared legend.
 plot_quantile_bias_panel <- function(qt_list, subtitles = NULL, reps, ncol = 2) {
   if (is.null(subtitles)) subtitles <- vector("list", length(qt_list))
-  plots <- Map(function(q, s) plot_quantile_bias(q, subtitle = s, title = NULL),
+  
+  rng  <- range(c(0, unlist(lapply(qt_list, `[[`, "bias"))), na.rm = TRUE)
+  ylim <- rng + c(-1, 1) * 0.05 * diff(rng)       # 5% padding
+  
+  plots <- Map(function(q, s) plot_quantile_bias(q, subtitle = s, title = NULL, ylim = ylim),
                qt_list, subtitles)
   combine_panel(plots, paste0("Bias of estimated quantiles | average over ", reps, " replications"), ncol)
 }

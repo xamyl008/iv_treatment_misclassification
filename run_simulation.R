@@ -35,8 +35,8 @@ R <- 1000
 for (s in seq_len(nrow(scenarios))) {
   sc  <- scenarios[s, ]
   par <- sim_params(strength = sc$strength, pi0 = sc$pi0, pi1 = sc$pi1)
-  sub <- param_label(sc$pi0, sc$pi1, par$p1, par$p0, reps = R)           # other plots
-  subtitles[[s]] <- param_label(sc$pi0, sc$pi1, par$p1, par$p0)          # error panel
+  sub <- param_label(sc$pi0, sc$pi1, par$p1, par$p0, reps = R)           
+  subtitles[[s]] <- param_label(sc$pi0, sc$pi1, par$p1, par$p0)          
   
   set.seed(1)
   res <- run_mc_sim(n = n_param, R = R, par = par, grid = grid)
