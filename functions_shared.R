@@ -416,7 +416,7 @@ plot_metrics <- function(metrics,
     theme(plot.title     = element_text(size = 10, face = "bold"),
           plot.subtitle  = element_text(size = 8),
           strip.text.x   = element_text(size = 8, margin = margin(2, 2, 2, 2)),
-          strip.text.y     = element_text(size = 8, margin = margin(2, 2, 2, 2)),
+          strip.text.y     = element_text(size = 7.5, margin = margin(2, 2, 2, 2)),
           strip.background = element_rect(fill = "grey95"))
   
   if (!is.null(blank))
