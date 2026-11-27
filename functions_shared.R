@@ -15,10 +15,12 @@ FILL_MV <- c("naive.raw"          = "purple4",
              "naive.rearranged"   = "mediumpurple3",
              "mixture.raw"        = "deeppink",
              "mixture.rearranged" = "plum1")
-FILL_MV_LABELS <- c("naive.raw"          = "Naive (raw)",
-                    "naive.rearranged"   = "Naive (trunc.)",
-                    "mixture.raw"        = "Mixture (raw)",
-                    "mixture.rearranged" = "Mixture (trunc.)")
+FILL_MV_LABELS <- c("naive.raw"          = "Naive (no rearr.)",
+                    "naive.rearranged"   = "Naive (rearr.)",
+                    "mixture.raw"        = "Mixture (no rearr.)",
+                    "mixture.rearranged" = "Mixture (rearr.)")
+
+VERSION_LABELS <- c(raw = "No rearr.", rearranged = "Rearr. + trunc.")
 theme_set(theme_bw(base_size = 12) +
             theme(panel.grid.minor = element_blank(),
                   strip.background = element_rect(fill = "grey95"),
@@ -406,7 +408,7 @@ plot_metrics <- function(metrics,
              colour = "black", linewidth = 0.3) +
     geom_text(aes(label = sprintf("%.3f", value)),
               position = position_dodge(width = 0.90),
-              vjust = -0.4, size = 2) +
+              vjust = -0.4, size = 2.6) +
     facet_grid(metric ~ arm, scales = "free_y", labeller = labeller(arm = label_parsed)) +
     scale_fill_manual(values = FILL_MV, labels = FILL_MV_LABELS, name = NULL) +
     scale_y_continuous(expand = expansion(mult = c(0, 0.25)),
@@ -415,8 +417,8 @@ plot_metrics <- function(metrics,
     labs(x = NULL, y = "Error", title = title, subtitle = subtitle) +
     theme(plot.title     = element_text(size = 10, face = "bold"),
           plot.subtitle  = element_text(size = 8),
-          strip.text.x   = element_text(size = 8, margin = margin(2, 2, 2, 2)),
-          strip.text.y     = element_text(size = 7.5, margin = margin(2, 2, 2, 2)),
+          strip.text.x   = element_text(size = 7.5, margin = margin(1, 1, 1, 1)),
+          strip.text.y     = element_text(size = 8, margin = margin(2, 2, 2, 2)),
           strip.background = element_rect(fill = "grey95"))
   
   if (!is.null(blank))
@@ -513,7 +515,8 @@ plot_quantiles <- function(qt, subtitle = NULL, title = "Estimated vs true quant
                position = position_dodge(width = 0.6), size = 3) +
     facet_wrap(~ arm, scales = "free_y", labeller = label_parsed) +
     scale_colour_manual(values = COL_METHOD, name = NULL) +
-    scale_shape_manual(values = c(raw = 16, rearranged = 17), name = NULL) +
+    scale_shape_manual(values = c(raw = 16, rearranged = 17),
+                       labels = VERSION_LABELS, name = NULL) +
     scale_linetype_manual(values = c(True = "solid"), name = NULL) +
     labs(x = "Quantile level", y = "Mean estimated quantile",
          title = title, subtitle = subtitle) +
@@ -661,11 +664,17 @@ plot_mean_cdfs <- function(res, grid, truth, truth_label = "True", subtitle = NU
                         levels = c("F[co]^{(1)}", "F[co]^{(0)}")),
            version = factor(version, levels = c("raw", "rearranged")),
            Method  = factor(Method, levels = c("True", "Naive", "Mixture")))
-  labs_m <- c(True = truth_label, Naive = "Naive: D*", Mixture = "Mixture: D*")
+  labs_m <- c(True = truth_label, Naive = "Naive (D*)", Mixture = "Mixture (D*)")
   ggplot(df, aes(x, CDF, colour = Method, linetype = Method)) +
     geom_line(linewidth = 0.9) +
-    facet_grid(version ~ arm, labeller = labeller(arm = label_parsed)) +
-    scale_colour_manual(values = c(True = "darkturquoise", Naive = "purple", Mixture = "deeppink"), labels = labs_m) +
-    scale_linetype_manual(values = c(True = "solid", Naive = "dotted", Mixture = "dashed"), labels = labs_m) +
-    labs(x = "Y", y = "CDF", title = "Average estimated complier CDFs", subtitle = subtitle)
+    facet_grid(version ~ arm,
+               labeller = labeller(arm = label_parsed, version = VERSION_LABELS)) +
+    scale_colour_manual(values = c(True = "darkturquoise", Naive = "purple", Mixture = "deeppink"),
+                        labels = labs_m) +
+    scale_linetype_manual(values = c(True = "solid", Naive = "dotted", Mixture = "dashed"),
+                          labels = labs_m) +
+    labs(x = "Y", y = "CDF", title = "Average estimated complier CDFs", subtitle = subtitle) +
+    theme(legend.title     = element_text(size = 12),
+          legend.text      = element_text(size = 12),   
+          legend.key.width = unit(1.4, "cm"))           
 }

@@ -35,6 +35,16 @@ for (k in seq_len(nrow(pis))) {
   sesp <- se_sp_from_eta(mean(merged_data$D), pi0, pi1) # Calculate (se, sp) for generating D*.
   se <- sesp[["se"]]; sp <- sesp[["sp"]]
   Dstar_reps <- generate_Dstar_reps(merged_data$D, se, sp, n_rep)
+  
+  # ---- Realized se and sp across replications ----
+  D <- merged_data$D
+  se_hat <- colMeans(Dstar_reps[D == 1, , drop = FALSE])
+  sp_hat <- 1 - colMeans(Dstar_reps[D == 0, , drop = FALSE])
+  cat("\n====", lab, "====\n")
+  cat(sprintf("true se = %.4f | true sp = %.4f\n", se, sp))
+  cat(sprintf("mean se_hat = %.4f (sd %.4f) | mean sp_hat = %.4f (sd %.4f)\n",
+              mean(se_hat), sd(se_hat), mean(sp_hat), sd(sp_hat)))
+  
   out <- run_mc_real(merged_data, Dstar_reps, grid, se, sp, breaks)
   
   # Descriptive plots: D* (averaged)
